@@ -70,10 +70,9 @@ BROKER_FX_CONVERSIONS: dict[str, list[tuple[str, float, float]]] = {
         ("2026-05-29", 177_413.44, 22_563.36), ("2026-06-11", 235_536.54, 29_951.62),
         ("2026-06-23", 124_821.91, 15_864.10), ("2026-07-03", 52_794.93, 6_707.44),
     ],
-    # Zheshang's statements open on 2026-08-03 with USD 255,000.00 and no HKD.
-    # The funding conversion itself is not on any statement supplied; this row
-    # bridges the HKD 2,000,000 initial equity to that opening USD balance.
-    "浙商": [("2026-07-31", 2_000_000.00, 255_000.00)],
+    # Zheshang: none recorded yet. Its statements open on 2026-08-03 with
+    # USD 255,000.00 and no HKD, but the funding itself (currency, amount, rate)
+    # is not on any statement supplied. Add the conversion once it is confirmed.
 }
 # Interest charged by the broker: (date, currency, amount).
 BROKER_INTEREST: dict[str, list[tuple[str, str, float]]] = {
