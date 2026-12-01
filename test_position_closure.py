@@ -60,16 +60,18 @@ class PositionClosureTests(unittest.TestCase):
         result = self.calculate(rows)
         guotou = result["broker_accounts"]["国投"]
         zheshang = result["broker_accounts"]["浙商"]
-        self.assertEqual(guotou["base_hkd"], 4_363_970.42)
-        self.assertEqual(zheshang["base_hkd"], 2_000_000)
-        self.assertAlmostEqual(result["account"]["base_usd"], 6_363_970.42 / 7.8)
+        # Guotou base = HKD 4,306,202.33 + USD 7,366.50 at the 7.8 rate used here.
+        guotou_base_hkd = 4_306_202.33 + 7_366.50 * 7.8
+        self.assertAlmostEqual(guotou["base_hkd"], guotou_base_hkd)
+        self.assertAlmostEqual(zheshang["base_hkd"], 2_000_000)
+        self.assertAlmostEqual(result["account"]["base_usd"], (guotou_base_hkd + 2_000_000) / 7.8)
         self.assertAlmostEqual(guotou["realized_pnl_usd"], -14491.6)
-        self.assertAlmostEqual(guotou["equity_usd"], 4_363_970.42 / 7.8 - 14491.6)
-        self.assertAlmostEqual(guotou["equity_hkd"], 4_363_970.42 - 14491.6 * 7.8)
+        self.assertAlmostEqual(guotou["equity_usd"], guotou_base_hkd / 7.8 - 14491.6)
+        self.assertAlmostEqual(guotou["equity_hkd"], guotou_base_hkd - 14491.6 * 7.8)
         self.assertAlmostEqual(zheshang["equity_hkd"], 2_000_000)
         self.assertAlmostEqual(result["account"]["equity_hkd"], guotou["equity_hkd"] + zheshang["equity_hkd"])
-        self.assertAlmostEqual(guotou["total_pnl_pct"], -14491.6 / (4_363_970.42 / 7.8))
-        self.assertAlmostEqual(result["account"]["total_pnl_pct"], -14491.6 / (6_363_970.42 / 7.8))
+        self.assertAlmostEqual(guotou["total_pnl_pct"], -14491.6 / (guotou_base_hkd / 7.8))
+        self.assertAlmostEqual(result["account"]["total_pnl_pct"], -14491.6 / ((guotou_base_hkd + 2_000_000) / 7.8))
 
     def test_hkd_equity_uses_the_same_live_fx_as_usd_account(self):
         with patch.object(monitor.core, "quote_for_symbols", return_value={}), \
@@ -79,14 +81,21 @@ class PositionClosureTests(unittest.TestCase):
              patch.object(monitor, "period_return_ytd", return_value=None), \
              patch.object(monitor, "load_dividend_records", return_value=[]):
             result = monitor.compute_portfolio_from_trades([])
-        self.assertAlmostEqual(result["account"]["equity_hkd"], 6_363_970.42)
-        self.assertAlmostEqual(result["account"]["equity_usd"], 6_363_970.42 * 0.125)
+        # HKD 6,306,202.33 across both brokers plus Guotou's USD 7,366.50 at 8.0.
+        self.assertAlmostEqual(result["account"]["equity_hkd"], 6_306_202.33 + 7_366.50 * 8)
+        self.assertAlmostEqual(result["account"]["equity_usd"], 6_306_202.33 * 0.125 + 7_366.50)
 
     def test_guotou_funding_includes_legacy_net_sales_and_net_dividends_once(self):
         from decimal import Decimal as D
         hkd = D('955878.08') + D('1571809.42') + D('1769329.09') + D('9185.74')
-        expected = (hkd + D('7366.50') * D('7.842')).quantize(D('0.01'))
-        self.assertEqual(D(str(monitor.BROKER_BASE_HKD['国投'])), expected)
+        self.assertEqual(D(str(monitor.BROKER_BASE['国投']['HKD'])), hkd)
+        self.assertEqual(D(str(monitor.BROKER_BASE['国投']['USD'])), D('7366.5'))
+        # At the 2026-07-31 statement rate this is the previously fixed HKD figure.
+        at_july = monitor.broker_base_hkd('国投', {"USD": 1, "HKD": 1 / 7.842})
+        self.assertAlmostEqual(at_july, 4_363_970.42, places=2)
+        # At the 2026-11-30 statement rate the USD part is worth HKD 60.40 less.
+        at_november = monitor.broker_base_hkd('国投', {"USD": 1, "HKD": 1 / 7.8338})
+        self.assertAlmostEqual(at_november, 4_363_910.02, places=2)
 
 
 if __name__ == "__main__":

@@ -28,22 +28,23 @@ class EquityViewTests(unittest.TestCase):
         app = AppTest.from_string(HARNESS, default_timeout=20).run()
         self.assertEqual(len(app.exception), 0)
         self.assertTrue(any(metric.label == "Account Equity (USD)" for metric in app.metric))
-        self.assertTrue(any("HK$6,363,970.42" in caption.value for caption in app.caption))
+        self.assertTrue(any("HK$6,365,134.33" in caption.value for caption in app.caption))
         table = app.dataframe[0].value
         self.assertIn("Equity (USD)", table.columns)
         self.assertIn("Equity (HKD)", table.columns)
-        self.assertAlmostEqual(table["Equity (HKD)"].sum(), 6_363_970.42)
+        self.assertAlmostEqual(table["Equity (HKD)"].sum(), 6_365_134.33)
 
     def test_initial_equity_shown_for_each_broker_and_total(self):
         app = AppTest.from_string(HARNESS, default_timeout=20).run()
         self.assertEqual(len(app.exception), 0)
         table = app.dataframe[0].value.set_index("Broker")
-        self.assertAlmostEqual(table.loc["国投", "Initial Equity (HKD)"], 4_363_970.42)
+        # The harness rate is HKD 8 per USD: 4,306,202.33 + 7,366.50 * 8.
+        self.assertAlmostEqual(table.loc["国投", "Initial Equity (HKD)"], 4_365_134.33)
         self.assertAlmostEqual(table.loc["浙商", "Initial Equity (HKD)"], 2_000_000.0)
-        self.assertAlmostEqual(table.loc["国投", "Initial Equity (USD)"], 4_363_970.42 * 0.125)
+        self.assertAlmostEqual(table.loc["国投", "Initial Equity (USD)"], 4_306_202.33 * 0.125 + 7_366.50)
         self.assertNotIn("Base", table.columns)
         caption = next(c.value for c in app.caption if c.value.startswith("Initial Equity"))
-        for text in ["HK$6,363,970.42", "国投 HK$4,363,970.42", "浙商 HK$2,000,000.00"]:
+        for text in ["HK$6,365,134.33", "国投 HK$4,365,134.33", "浙商 HK$2,000,000.00", "国投 $7,366.50"]:
             self.assertIn(text, caption)
 
 
