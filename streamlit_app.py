@@ -52,6 +52,55 @@ def broker_base_usd(broker: str, fx: dict[str, float]) -> float:
 
 def broker_base_hkd(broker: str, fx: dict[str, float]) -> float:
     return broker_base_usd(broker, fx) / fx.get("HKD", 1 / 7.8)
+
+
+# Currency conversions from broker statements: (date, HKD paid, USD received).
+# Trades and dividends are translated at the live rate, so without these the
+# dashboard ignores what the HKD actually bought and equity sits above the
+# statement. FX PnL of a conversion = USD received * live rate - HKD paid.
+BROKER_FX_CONVERSIONS: dict[str, list[tuple[str, float, float]]] = {
+    "国投": [
+        ("2026-04-15", 183_952.61, 23_386.68), ("2026-04-17", 388_503.19, 49_458.72),
+        ("2026-04-20", 172_725.53, 21_973.86), ("2026-04-22", 155_913.46, 19_839.60),
+        ("2026-04-23", 179_584.69, 22_845.60), ("2026-04-27", 198_112.43, 25_188.48),
+        ("2026-04-29", 157_937.86, 20_080.08), ("2026-04-30", 211_942.90, 26_954.80),
+        ("2026-05-04", 237_217.59, 30_174.98), ("2026-05-06", 93_384.43, 11_875.23),
+        ("2026-05-07", 162_078.29, 20_621.96), ("2026-05-13", 140_681.98, 17_905.76),
+        ("2026-05-22", 287_431.84, 36_551.73), ("2026-05-26", 138_135.14, 17_565.06),
+        ("2026-05-29", 177_413.44, 22_563.36), ("2026-06-11", 235_536.54, 29_951.62),
+        ("2026-06-23", 124_821.91, 15_864.10), ("2026-07-03", 52_794.93, 6_707.44),
+    ],
+    # Zheshang's statements open on 2026-08-03 with USD 255,000.00 and no HKD.
+    # The funding conversion itself is not on any statement supplied; this row
+    # bridges the HKD 2,000,000 initial equity to that opening USD balance.
+    "浙商": [("2026-07-31", 2_000_000.00, 255_000.00)],
+}
+# Interest charged by the broker: (date, currency, amount).
+BROKER_INTEREST: dict[str, list[tuple[str, str, float]]] = {
+    "国投": [("2026-05-29", "HKD", -207.81)],
+}
+
+
+def broker_fx_pnl_usd(broker: str, fx: dict[str, float]) -> float:
+    hkd_rate = fx.get("HKD", 1 / 7.8)
+    return sum(usd - hkd * hkd_rate for _, hkd, usd in BROKER_FX_CONVERSIONS.get(broker, []))
+
+
+def broker_interest_usd(broker: str, fx: dict[str, float]) -> float:
+    return sum(
+        amount * (1.0 if currency == "USD" else fx.get(currency, 1 / 7.8))
+        for _, currency, amount in BROKER_INTEREST.get(broker, [])
+    )
+
+
+def dividend_net_usd(row: dict[str, Any], fx: dict[str, float]) -> float:
+    """Net dividend in USD at the live rate, like trades. The stored net_usd was
+    fixed at the rate on the day it was entered, which leaves HKD dividends a
+    few dollars away from the cash that is really in the account."""
+    currency = clean_text(row.get("currency")).upper()
+    if currency and currency != "USD" and currency in fx and clean_text(row.get("net_amount")):
+        return to_float(row.get("net_amount")) * fx[currency]
+    return to_float(row.get("net_usd"))
 TRADE_HEADERS = [
     "id",
     "date",
@@ -993,21 +1042,30 @@ def compute_portfolio_from_trades(txs: list[dict[str, Any]]) -> dict[str, Any]:
     base_usd = sum(broker_base_usd(broker, fx) for broker in BROKERS)
     base_hkd = base_usd / fx.get("HKD", 1 / 7.8)
     dividend_rows = load_dividend_records()
-    dividend_total_usd = sum(to_float(row.get("net_usd")) for row in dividend_rows)
+    dividend_total_usd = sum(dividend_net_usd(row, fx) for row in dividend_rows)
     for row in dividend_rows:
         broker = clean_text(row.get("broker")) or DEFAULT_BROKER
         if broker not in BROKERS:
             broker = DEFAULT_BROKER
         broker_stats.setdefault(broker, {}).setdefault("dividend_pnl_usd", 0.0)
-        broker_stats[broker]["dividend_pnl_usd"] += to_float(row.get("net_usd"))
+        broker_stats[broker]["dividend_pnl_usd"] += dividend_net_usd(row, fx)
+    fx_pnl_total_usd = 0.0
+    interest_total_usd = 0.0
     for broker, stats in broker_stats.items():
+        stats["fx_pnl_usd"] = broker_fx_pnl_usd(broker, fx)
+        stats["interest_usd"] = broker_interest_usd(broker, fx)
+        fx_pnl_total_usd += stats["fx_pnl_usd"]
+        interest_total_usd += stats["interest_usd"]
         stats["realized_with_dividend_usd"] = stats.get("realized_pnl_usd", 0.0) + stats.get("dividend_pnl_usd", 0.0)
-        stats["total_pnl_usd"] = stats["realized_with_dividend_usd"] + stats.get("unrealized_pnl_usd", 0.0)
+        stats["total_pnl_usd"] = (
+            stats["realized_with_dividend_usd"] + stats.get("unrealized_pnl_usd", 0.0)
+            + stats["fx_pnl_usd"] + stats["interest_usd"]
+        )
         stats["equity_usd"] = stats.get("base_usd", 0.0) + stats["total_pnl_usd"]
         stats["equity_hkd"] = stats["equity_usd"] / fx.get("HKD", 1 / 7.8)
         stats["total_pnl_pct"] = stats["total_pnl_usd"] / stats.get("base_usd", 1.0) if stats.get("base_usd") else 0.0
     realized_with_dividend_usd = realized_total_usd + dividend_total_usd
-    total_pnl_usd = realized_with_dividend_usd + unrealized_total_usd
+    total_pnl_usd = realized_with_dividend_usd + unrealized_total_usd + fx_pnl_total_usd + interest_total_usd
     return {
         "fx": fx_bundle,
         "account": {
@@ -1021,6 +1079,8 @@ def compute_portfolio_from_trades(txs: list[dict[str, Any]]) -> dict[str, Any]:
             "dividend_pnl_usd": dividend_total_usd,
             "realized_with_dividend_usd": realized_with_dividend_usd,
             "unrealized_pnl_usd": unrealized_total_usd,
+            "fx_pnl_usd": fx_pnl_total_usd,
+            "interest_usd": interest_total_usd,
             "active_project_count": len(holdings),
             "closed_project_count": len(projects) - len(holdings),
         },
@@ -2026,6 +2086,10 @@ def render_overview(portfolio: dict[str, Any]) -> None:
     c4.metric("Dividend PnL", money(account.get("dividend_pnl_usd", 0)))
     c5.metric("Unrealized PnL", money(account["unrealized_pnl_usd"]))
     st.caption(f"Realized incl. dividends: {money(account.get('realized_with_dividend_usd', account['realized_pnl_usd']))}")
+    st.caption(
+        f"FX PnL: {money(account.get('fx_pnl_usd', 0))} | Interest: {money(account.get('interest_usd', 0))}"
+        " (both included in Total PnL and equity)"
+    )
     spot = fx.get("spot", {})
     to_usd = fx.get("to_usd", {})
     st.caption(
@@ -2049,6 +2113,8 @@ def render_overview(portfolio: dict[str, Any]) -> None:
                     "Trading Realized": item.get("realized_pnl_usd", 0),
                     "Dividend PnL": item.get("dividend_pnl_usd", 0),
                     "Unrealized": item.get("unrealized_pnl_usd", 0),
+                    "FX PnL": item.get("fx_pnl_usd", 0),
+                    "Interest": item.get("interest_usd", 0),
                     "Total PnL": item.get("total_pnl_usd", 0),
                     "PnL %": item.get("total_pnl_pct", 0),
                     "Active Names": int(item.get("active_project_count", 0)),
@@ -2065,12 +2131,14 @@ def render_overview(portfolio: dict[str, Any]) -> None:
                 "Trading Realized": "${:,.0f}",
                 "Dividend PnL": "${:,.0f}",
                 "Unrealized": "${:,.0f}",
+                "FX PnL": "${:,.0f}",
+                "Interest": "${:,.0f}",
                 "Total PnL": "${:,.0f}",
                 "PnL %": "{:+.2%}",
                 "Active Names": "{:,.0f}",
             }
         )
-        signed_broker_cols = ["Trading Realized", "Dividend PnL", "Unrealized", "Total PnL", "PnL %"]
+        signed_broker_cols = ["Trading Realized", "Dividend PnL", "Unrealized", "FX PnL", "Interest", "Total PnL", "PnL %"]
         if hasattr(broker_styled, "map"):
             broker_styled = broker_styled.map(color_signed, subset=signed_broker_cols)
         else:

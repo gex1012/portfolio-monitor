@@ -32,7 +32,15 @@ class EquityViewTests(unittest.TestCase):
         table = app.dataframe[0].value
         self.assertIn("Equity (USD)", table.columns)
         self.assertIn("Equity (HKD)", table.columns)
-        self.assertAlmostEqual(table["Equity (HKD)"].sum(), 6_365_134.33)
+        # Initial equity 6,365,134.33 at HKD 8 per USD, plus conversions revalued
+        # at 8 (Guotou 57,903.72, Zheshang 40,000.00) less Guotou's 207.81 interest.
+        self.assertAlmostEqual(table["Equity (HKD)"].sum(), 6_365_134.33 + 57_903.72 + 40_000 - 207.81, places=2)
+        self.assertIn("FX PnL", table.columns)
+        self.assertIn("Interest", table.columns)
+        by_broker = table.set_index("Broker")
+        self.assertAlmostEqual(by_broker.loc["国投", "FX PnL"], 57_903.72 * 0.125, places=2)
+        self.assertAlmostEqual(by_broker.loc["国投", "Interest"], -207.81 * 0.125, places=2)
+        self.assertTrue(any(c.value.startswith("FX PnL:") for c in app.caption))
 
     def test_initial_equity_shown_for_each_broker_and_total(self):
         app = AppTest.from_string(HARNESS, default_timeout=20).run()
