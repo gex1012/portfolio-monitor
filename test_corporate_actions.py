@@ -36,7 +36,8 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(pos["quantity"], 90)
         self.assertAlmostEqual(pos["cost"], 15933.5)
         self.assertAlmostEqual(pos["avg_cost"], 15933.5 / 90)
-        self.assertAlmostEqual(result["account"]["total_pnl_usd"], 0)
+        account = result["account"]  # statement cash items are not part of trading PnL
+        self.assertAlmostEqual(account["total_pnl_usd"] - account["fx_pnl_usd"] - account["interest_usd"], 0)
         self.assertEqual(trade, before)
         self.assertEqual(len(result["transactions"]), 1)
 
@@ -52,7 +53,8 @@ class SplitTests(unittest.TestCase):
         result = self.calculate(trades, [self.event()], price=180)
         self.assertEqual(result["holdings"][0]["quantity"], 60)
         self.assertAlmostEqual(result["account"]["realized_pnl_usd"], 5400 - 15933.5 / 3 - 2)
-        self.assertAlmostEqual(result["account"]["total_pnl_usd"], 90 * 180 - 15933.5 - 2)
+        account = result["account"]  # statement cash items are not part of trading PnL
+        self.assertAlmostEqual(account["total_pnl_usd"] - account["fx_pnl_usd"] - account["interest_usd"], 90 * 180 - 15933.5 - 2)
 
     def test_multiple_splits_and_replay_are_idempotent(self):
         events = [self.event(5, 2, "2026-09-01"), self.event(1, 10)]
