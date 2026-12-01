@@ -31,9 +31,27 @@ LOCAL_DIVIDEND_PATH = DATA_DIR / "dividend_records.json"
 LOCAL_DIVIDEND_DELETED_PATH = DATA_DIR / "dividend_deleted_ids.json"
 BROKERS = ["国投", "浙商"]
 DEFAULT_BROKER = "国投"
-# Guotou: approved cumulative funding through July, including legacy net sales
-# and dividends, translated using the 2026-07-31 statement USD/HKD of 7.842.
-BROKER_BASE_HKD = {"国投": 4_363_970.42, "浙商": 2_000_000.0}
+# Initial equity per broker, in the currency the money actually sits in.
+# Guotou HKD: opening cash 955,878.08 + legacy net sales 1,571,809.42 (0836.HK)
+# and 1,769,329.09 (9618.HK) + legacy 0836.HK net dividend 9,185.74.
+# Guotou USD: the legacy 9618.HK net dividend arrived, and stayed, in USD, so it
+# is translated at the live rate like every other USD amount. Fixing it in HKD
+# would book its exchange-rate movement as trading PnL.
+BROKER_BASE = {
+    "国投": {"HKD": 4_306_202.33, "USD": 7_366.50},
+    "浙商": {"HKD": 2_000_000.0},
+}
+
+
+def broker_base_usd(broker: str, fx: dict[str, float]) -> float:
+    return sum(
+        amount * (1.0 if currency == "USD" else fx.get(currency, 1 / 7.8))
+        for currency, amount in BROKER_BASE.get(broker, {}).items()
+    )
+
+
+def broker_base_hkd(broker: str, fx: dict[str, float]) -> float:
+    return broker_base_usd(broker, fx) / fx.get("HKD", 1 / 7.8)
 TRADE_HEADERS = [
     "id",
     "date",
@@ -856,13 +874,13 @@ def compute_portfolio_from_trades(txs: list[dict[str, Any]]) -> dict[str, Any]:
     realized_total_usd = 0.0
     broker_stats: dict[str, dict[str, float]] = {
         broker: {
-            "base_hkd": BROKER_BASE_HKD[broker],
-            "base_usd": BROKER_BASE_HKD[broker] * fx.get("HKD", 1 / 7.8),
+            "base_hkd": broker_base_hkd(broker, fx),
+            "base_usd": broker_base_usd(broker, fx),
             "market_value_usd": 0.0,
             "realized_pnl_usd": 0.0,
             "unrealized_pnl_usd": 0.0,
             "total_pnl_usd": 0.0,
-            "equity_usd": BROKER_BASE_HKD[broker] * fx.get("HKD", 1 / 7.8),
+            "equity_usd": broker_base_usd(broker, fx),
             "active_project_count": 0.0,
         }
         for broker in BROKERS
@@ -972,8 +990,8 @@ def compute_portfolio_from_trades(txs: list[dict[str, Any]]) -> dict[str, Any]:
     for holding in holdings:
         broker = holding.get("broker") if holding.get("broker") in BROKERS else DEFAULT_BROKER
         broker_stats[broker]["active_project_count"] += 1
-    base_hkd = sum(BROKER_BASE_HKD[broker] for broker in BROKERS)
-    base_usd = base_hkd * fx.get("HKD", 1 / 7.8)
+    base_usd = sum(broker_base_usd(broker, fx) for broker in BROKERS)
+    base_hkd = base_usd / fx.get("HKD", 1 / 7.8)
     dividend_rows = load_dividend_records()
     dividend_total_usd = sum(to_float(row.get("net_usd")) for row in dividend_rows)
     for row in dividend_rows:
@@ -1991,11 +2009,17 @@ def render_overview(portfolio: dict[str, Any]) -> None:
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Account Equity (USD)", money(account["equity_usd"]))
     c1.caption(f"HKD Equity: {currency_amount(account['equity_hkd'], 'HKD')}")
-    initial_total_hkd = sum(BROKER_BASE_HKD[broker] for broker in BROKERS)
+    to_usd_rates = fx.get("to_usd", {})
+    initial_hkd = {broker: broker_base_hkd(broker, to_usd_rates) for broker in BROKERS}
+    usd_parts = [
+        f"{broker} {currency_amount(BROKER_BASE[broker]['USD'], 'USD')}"
+        for broker in BROKERS if BROKER_BASE[broker].get("USD")
+    ]
     st.caption(
-        f"Initial Equity: {currency_amount(initial_total_hkd, 'HKD')} ("
-        + " + ".join(f"{broker} {currency_amount(BROKER_BASE_HKD[broker], 'HKD')}" for broker in BROKERS)
+        f"Initial Equity: {currency_amount(sum(initial_hkd.values()), 'HKD')} ("
+        + " + ".join(f"{broker} {currency_amount(initial_hkd[broker], 'HKD')}" for broker in BROKERS)
         + ")"
+        + (f" · held in USD and translated at spot: {', '.join(usd_parts)}" if usd_parts else "")
     )
     c2.metric("Total PnL", money(account["total_pnl_usd"]), pct(account["total_pnl_pct"]))
     c3.metric("Trading Realized", money(account["realized_pnl_usd"]))
@@ -2017,7 +2041,7 @@ def render_overview(portfolio: dict[str, Any]) -> None:
             broker_rows.append(
                 {
                     "Broker": broker,
-                    "Initial Equity (HKD)": item.get("base_hkd", BROKER_BASE_HKD.get(broker, 0)),
+                    "Initial Equity (HKD)": item.get("base_hkd", 0),
                     "Initial Equity (USD)": item.get("base_usd", 0),
                     "Equity (USD)": item.get("equity_usd", 0),
                     "Equity (HKD)": item.get("equity_hkd", 0),
