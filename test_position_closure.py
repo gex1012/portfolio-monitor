@@ -65,19 +65,22 @@ class PositionClosureTests(unittest.TestCase):
         # Statement cash items at the same 7.8 rate: currency conversions and interest.
         guotou_cash_usd = (419_509.06 - 3_298_168.76 / 7.8) - 207.81 / 7.8
         self.assertAlmostEqual(guotou["base_hkd"], guotou_base_hkd)
-        self.assertAlmostEqual(zheshang["base_hkd"], 2_000_000)
-        self.assertAlmostEqual(result["account"]["base_usd"], (guotou_base_hkd + 2_000_000) / 7.8)
+        # Zheshang was funded with USD 255,000.00, translated at the 7.8 rate used here.
+        self.assertAlmostEqual(zheshang["base_usd"], 255_000)
+        self.assertAlmostEqual(zheshang["base_hkd"], 255_000 * 7.8)
+        self.assertAlmostEqual(result["account"]["base_usd"], guotou_base_hkd / 7.8 + 255_000)
         self.assertAlmostEqual(guotou["realized_pnl_usd"], -14491.6)
         self.assertAlmostEqual(guotou["equity_usd"], guotou_base_hkd / 7.8 - 14491.6 + guotou_cash_usd)
         self.assertAlmostEqual(guotou["equity_hkd"], guotou_base_hkd + (guotou_cash_usd - 14491.6) * 7.8, places=4)
-        # Zheshang has no conversion recorded until its funding is confirmed.
+        # Funded in USD, so no conversion and no FX PnL.
         self.assertEqual(zheshang["fx_pnl_usd"], 0)
-        self.assertAlmostEqual(zheshang["equity_hkd"], 2_000_000)
+        self.assertAlmostEqual(zheshang["equity_usd"], 255_000)
+        self.assertAlmostEqual(zheshang["equity_hkd"], 255_000 * 7.8)
         self.assertAlmostEqual(result["account"]["equity_hkd"], guotou["equity_hkd"] + zheshang["equity_hkd"], places=4)
         self.assertAlmostEqual(guotou["total_pnl_pct"], (guotou_cash_usd - 14491.6) / (guotou_base_hkd / 7.8))
         self.assertAlmostEqual(
             result["account"]["total_pnl_pct"],
-            (guotou_cash_usd - 14491.6) / ((guotou_base_hkd + 2_000_000) / 7.8),
+            (guotou_cash_usd - 14491.6) / (guotou_base_hkd / 7.8 + 255_000),
         )
 
     def test_hkd_equity_uses_the_same_live_fx_as_usd_account(self):
@@ -88,9 +91,9 @@ class PositionClosureTests(unittest.TestCase):
              patch.object(monitor, "period_return_ytd", return_value=None), \
              patch.object(monitor, "load_dividend_records", return_value=[]):
             result = monitor.compute_portfolio_from_trades([])
-        # HKD 6,306,202.33 across both brokers plus Guotou's USD 7,366.50 at 8.0,
+        # Guotou HKD 4,306,202.33 + USD 7,366.50 and Zheshang USD 255,000 at 8.0,
         # plus Guotou's conversions revalued at 8.0 and its HKD 207.81 interest.
-        base_hkd = 6_306_202.33 + 7_366.50 * 8
+        base_hkd = 4_306_202.33 + (7_366.50 + 255_000) * 8
         cash_hkd = (419_509.06 * 8 - 3_298_168.76) - 207.81
         self.assertAlmostEqual(result["account"]["equity_hkd"], base_hkd + cash_hkd, places=4)
         self.assertAlmostEqual(result["account"]["equity_usd"], (base_hkd + cash_hkd) * 0.125, places=4)
