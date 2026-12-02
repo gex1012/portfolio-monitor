@@ -37,9 +37,11 @@ DEFAULT_BROKER = "国投"
 # Guotou USD: the legacy 9618.HK net dividend arrived, and stayed, in USD, so it
 # is translated at the live rate like every other USD amount. Fixing it in HKD
 # would book its exchange-rate movement as trading PnL.
+# Zheshang USD: the account was funded by a single USD 255,000.00 deposit on
+# 2026-07-29 (July 2026 statement, ref 30). No HKD was ever held or converted.
 BROKER_BASE = {
     "国投": {"HKD": 4_306_202.33, "USD": 7_366.50},
-    "浙商": {"HKD": 2_000_000.0},
+    "浙商": {"USD": 255_000.0},
 }
 
 
@@ -70,9 +72,7 @@ BROKER_FX_CONVERSIONS: dict[str, list[tuple[str, float, float]]] = {
         ("2026-05-29", 177_413.44, 22_563.36), ("2026-06-11", 235_536.54, 29_951.62),
         ("2026-06-23", 124_821.91, 15_864.10), ("2026-07-03", 52_794.93, 6_707.44),
     ],
-    # Zheshang: none recorded yet. Its statements open on 2026-08-03 with
-    # USD 255,000.00 and no HKD, but the funding itself (currency, amount, rate)
-    # is not on any statement supplied. Add the conversion once it is confirmed.
+    # Zheshang: none. It was funded in USD and has never converted currency.
 }
 # Interest charged by the broker: (date, currency, amount).
 BROKER_INTEREST: dict[str, list[tuple[str, str, float]]] = {
